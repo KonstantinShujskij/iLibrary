@@ -6,3 +6,6 @@
 *.jpg binary
 *.djvu binary
 *.pdf binary
+
+# DjVuLibre is a third-party library: keep it out of GitHub's language statistics.
+native/djvulibre/** linguist-vendored
