@@ -1,0 +1,20 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+__pycache__/
+
+# Native build output (rebuild with native/build-djvulibre.ps1)
+native/bin/
+native/obj/
+
+# Store packages and signing certificates: never commit these
+AppPackages/
+BundleArtifacts/
+*.msix
+*.msixbundle
+*.msixupload
+*.appx
+*.appxupload
+*.pfx

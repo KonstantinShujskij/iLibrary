@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Books.Views.ReaderPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Books.Views"
+    KeyboardAcceleratorPlacementMode="Hidden">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Toolbar -->
+        <Grid Padding="20,0,12,10" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock
+                    x:Name="TitleText"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="NoWrap" />
+                <TextBlock
+                    x:Name="AuthorText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="NoWrap" />
+            </StackPanel>
+
+            <StackPanel
+                x:Name="PageNavigation"
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="4"
+                Visibility="Collapsed">
+                <Button
+                    x:Name="PreviousButton"
+                    AutomationProperties.Name="Предыдущая страница"
+                    Click="OnPreviousClick"
+                    Style="{StaticResource ToolbarButtonStyle}"
+                    ToolTipService.ToolTip="Предыдущая страница">
+                    <FontIcon FontSize="14" Glyph="&#xE70E;" />
+                </Button>
+                <NumberBox
+                    x:Name="PageBox"
+                    MinWidth="64"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Номер страницы"
+                    Minimum="1"
+                    SpinButtonPlacementMode="Hidden"
+                    ValueChanged="OnPageBoxValueChanged" />
+                <TextBlock
+                    x:Name="PageCountText"
+                    Margin="4,0,4,0"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="NextButton"
+                    AutomationProperties.Name="Следующая страница"
+                    Click="OnNextClick"
+                    Style="{StaticResource ToolbarButtonStyle}"
+                    ToolTipService.ToolTip="Следующая страница">
+                    <FontIcon FontSize="14" Glyph="&#xE70D;" />
+                </Button>
+            </StackPanel>
+
+            <views:BookmarksControl
+                x:Name="Bookmarks"
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                Visibility="Collapsed" />
+
+            <StackPanel
+                x:Name="ZoomControls"
+                Grid.Column="3"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="4"
+                Visibility="Collapsed">
+                <Button
+                    AutomationProperties.Name="Уменьшить"
+                    Click="OnZoomOutClick"
+                    Style="{StaticResource ToolbarButtonStyle}"
+                    ToolTipService.ToolTip="Уменьшить (Ctrl+−)">
+                    <FontIcon FontSize="14" Glyph="&#xE71F;" />
+                </Button>
+                <DropDownButton
+                    x:Name="ZoomButton"
+                    MinWidth="84"
+                    AutomationProperties.Name="Масштаб"
+                    Content="100%">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="Bottom">
+                            <MenuFlyoutItem
+                                Click="OnFitWidthClick"
+                                KeyboardAcceleratorTextOverride="Ctrl+0"
+                                Text="По ширине" />
+                            <MenuFlyoutItem Click="OnFitPageClick" Text="Страница целиком" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="0.5" Text="50%" />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="0.75" Text="75%" />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="1" Text="100%" />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="1.25" Text="125%" />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="1.5" Text="150%" />
+                            <MenuFlyoutItem Click="OnZoomPresetClick" Tag="2" Text="200%" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button
+                    AutomationProperties.Name="Увеличить"
+                    Click="OnZoomInClick"
+                    Style="{StaticResource ToolbarButtonStyle}"
+                    ToolTipService.ToolTip="Увеличить (Ctrl++)">
+                    <FontIcon FontSize="14" Glyph="&#xE8A3;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Pages -->
+        <Grid
+            Grid.Row="1"
+            Background="{ThemeResource ReaderBackgroundBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0">
+            <ScrollViewer
+                x:Name="Scroller"
+                HorizontalScrollBarVisibility="Auto"
+                HorizontalScrollMode="Auto"
+                IsTabStop="True"
+                PreviewKeyDown="OnScrollerPreviewKeyDown"
+                SizeChanged="OnScrollerSizeChanged"
+                UseSystemFocusVisuals="False"
+                VerticalScrollBarVisibility="Auto"
+                VerticalScrollMode="Enabled"
+                ViewChanged="OnScrollerViewChanged"
+                ZoomMode="Disabled">
+                <Canvas
+                    x:Name="PageCanvas"
+                    Background="Transparent"
+                    PointerWheelChanged="OnCanvasPointerWheelChanged" />
+            </ScrollViewer>
+
+            <StackPanel
+                x:Name="LoadingPanel"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="12">
+                <ProgressRing
+                    Width="40"
+                    Height="40"
+                    IsActive="True" />
+                <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Открываем книгу…" />
+            </StackPanel>
+
+            <StackPanel
+                x:Name="ErrorPanel"
+                MaxWidth="460"
+                Padding="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="12"
+                Visibility="Collapsed">
+                <FontIcon
+                    FontSize="44"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Glyph="&#xE783;" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="Не удалось открыть книгу" />
+                <TextBlock
+                    x:Name="ErrorText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Button
+                    Margin="0,8,0,0"
+                    HorizontalAlignment="Center"
+                    Click="OnBackClick"
+                    Content="Вернуться в библиотеку" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

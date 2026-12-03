@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Books.Views.EditBookDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Информация о книге"
+    CloseButtonText="Отмена"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonText="Сохранить"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <Grid ColumnSpacing="24">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Cover -->
+        <StackPanel Width="140" Spacing="8">
+            <Grid
+                x:Name="CoverFrame"
+                Height="200"
+                BorderBrush="{ThemeResource CoverBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6">
+                <TextBlock
+                    x:Name="PlaceholderTitle"
+                    Margin="12,14,12,0"
+                    FontWeight="SemiBold"
+                    Foreground="White"
+                    MaxLines="6"
+                    TextTrimming="WordEllipsis"
+                    TextWrapping="Wrap" />
+                <Image x:Name="CoverPreview" Stretch="UniformToFill" />
+            </Grid>
+            <Button
+                HorizontalAlignment="Stretch"
+                Click="OnPickCoverClick"
+                Content="Выбрать обложку…" />
+            <HyperlinkButton
+                x:Name="ResetCoverButton"
+                HorizontalAlignment="Center"
+                Click="OnResetCoverClick"
+                Content="Обложка из книги" />
+        </StackPanel>
+
+        <!-- Details -->
+        <StackPanel
+            Grid.Column="1"
+            MinWidth="260"
+            Spacing="16">
+            <TextBox
+                x:Name="TitleBox"
+                Header="Название"
+                TextWrapping="Wrap" />
+            <TextBox
+                x:Name="AuthorBox"
+                Header="Автор"
+                PlaceholderText="Не указан" />
+            <StackPanel Spacing="2">
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="Файл" />
+                <TextBlock
+                    x:Name="FileInfoText"
+                    IsTextSelectionEnabled="True"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock
+                x:Name="ErrorText"
+                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                TextWrapping="Wrap"
+                Visibility="Collapsed" />
+        </StackPanel>
+    </Grid>
+</ContentDialog>

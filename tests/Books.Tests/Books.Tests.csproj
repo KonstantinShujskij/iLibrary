@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests for format code that does not depend on WinUI; the sources are linked from the app. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Books\Documents\IBookDocument.cs" Link="App\IBookDocument.cs" />
+    <Compile Include="..\..\src\Books\Documents\IFlowDocument.cs" Link="App\IFlowDocument.cs" />
+    <Compile Include="..\..\src\Books\Documents\RussianHyphenator.cs" Link="App\RussianHyphenator.cs" />
+    <Compile Include="..\..\src\Books\Documents\Fb2\*.cs" Link="App\Fb2\%(Filename).cs" />
+    <Compile Include="..\..\src\Books\Documents\Pdf\PdfMetadata.cs" Link="App\Pdf\PdfMetadata.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+</Project>
