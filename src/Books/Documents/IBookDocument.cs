@@ -10,6 +10,9 @@ public interface IBookDocument : IDisposable
 
     /// <summary>Renders a page scaled to <paramref name="width"/> pixels as BGRA8.</summary>
     Task<RenderedPage> RenderPageAsync(int pageIndex, int width, CancellationToken cancellationToken = default);
+
+    /// <summary>The page's text layer for selecting and copying; empty for scans without recognized text.</summary>
+    Task<PageText> GetPageTextAsync(int pageIndex, CancellationToken cancellationToken = default);
 }
 
 public readonly record struct PageSize(int Width, int Height);

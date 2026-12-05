@@ -24,18 +24,23 @@ public sealed class PdfBookDocument : IBookDocument
     private readonly PdfDocument _pdf;
     private readonly PageSize[] _pageSizes;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly PdfTextLayer _text;
     private byte[] _rows = [];
     private bool _disposed;
 
-    private PdfBookDocument(FileStream file, IRandomAccessStream stream, PdfDocument pdf, PageSize[] pageSizes)
+    private PdfBookDocument(string path, FileStream file, IRandomAccessStream stream, PdfDocument pdf, PageSize[] pageSizes)
     {
         _file = file;
         _stream = stream;
         _pdf = pdf;
         _pageSizes = pageSizes;
+        _text = new PdfTextLayer(path);
     }
 
     public int PageCount => _pageSizes.Length;
+
+    public Task<PageText> GetPageTextAsync(int pageIndex, CancellationToken cancellationToken = default) =>
+        _text.ReadAsync(pageIndex, cancellationToken);
 
     public static async Task<PdfBookDocument> OpenAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -50,7 +55,7 @@ public sealed class PdfBookDocument : IBookDocument
                 throw new BookDocumentException("В документе нет страниц.");
             var sizes = await Task.Run(() => ReadPageSizes(pdf), cancellationToken);
             _pixelsPerUnit ??= await MeasurePixelsPerUnitAsync(pdf);
-            return new PdfBookDocument(file, stream, pdf, sizes);
+            return new PdfBookDocument(path, file, stream, pdf, sizes);
         }
         catch (Exception ex) when (ex.HResult == WrongPassword)
         {
@@ -204,6 +209,7 @@ public sealed class PdfBookDocument : IBookDocument
         _gate.Wait();
         Close(_file, _stream);
         _gate.Release();
+        _text.Dispose();
     }
 
     private static void Close(FileStream file, IRandomAccessStream stream)

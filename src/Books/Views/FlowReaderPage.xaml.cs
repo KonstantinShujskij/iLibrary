@@ -132,7 +132,7 @@ public sealed partial class FlowReaderPage : Page, IBookmarkNavigator
         var core = View.CoreWebView2;
 
         var settings = core.Settings;
-        settings.AreDefaultContextMenusEnabled = false;
+        settings.AreDefaultContextMenusEnabled = true; // trimmed to "Copy" in OnContextMenuRequested
         settings.AreDevToolsEnabled = System.Diagnostics.Debugger.IsAttached;
         settings.AreBrowserAcceleratorKeysEnabled = false;
         settings.IsStatusBarEnabled = false;
@@ -146,11 +146,26 @@ public sealed partial class FlowReaderPage : Page, IBookmarkNavigator
         core.WebMessageReceived += OnWebMessageReceived;
         core.NavigationStarting += OnNavigationStarting;
         core.NewWindowRequested += (_, args) => args.Handled = true;
+        core.ContextMenuRequested += OnContextMenuRequested;
         core.ProcessFailed += (_, args) =>
         {
             if (args.ProcessFailedKind != CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
                 ShowError("Отображение книги прервалось. Откройте её снова.");
         };
+    }
+
+    // A book is not a web page: of the browser's right-click menu only copying stays
+    // (selected text, or an illustration). With nothing to copy there is no menu at all.
+    private static readonly string[] ContextMenuItemsKept = ["copy", "copyImage"];
+
+    private static void OnContextMenuRequested(CoreWebView2 sender, CoreWebView2ContextMenuRequestedEventArgs args)
+    {
+        var kept = args.MenuItems.Where(item => ContextMenuItemsKept.Contains(item.Name)).ToList();
+        args.MenuItems.Clear();
+        foreach (var item in kept)
+            args.MenuItems.Add(item);
+        if (kept.Count == 0)
+            args.Handled = true;
     }
 
     private void ShowError(string message)

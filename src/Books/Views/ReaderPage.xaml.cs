@@ -2,18 +2,24 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Books.Documents;
 using Books.Models;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
 using WinRT;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Books.Views;
 
@@ -65,6 +71,9 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
         AddZoomShortcut(VirtualKey.Number0, () => SetZoom(1, FitMode.Width));
         AddZoomShortcut(VirtualKey.NumberPad0, () => SetZoom(1, FitMode.Width));
         AddNavigationShortcuts();
+        AddTextShortcut(VirtualKey.C, CopySelection);
+        AddTextShortcut(VirtualKey.Insert, CopySelection);
+        AddTextShortcut(VirtualKey.A, () => SelectPage(_currentPage));
     }
 
     private int PageCount => _sizes.Length;
@@ -136,6 +145,11 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
         base.OnNavigatedFrom(e);
         _lifetime.Cancel();
         ReleaseHold();
+        EndDrag();
+        _hintTimer?.Stop();
+        _selection = null;
+        _texts.Clear();
+        _textLoads.Clear();
         if (XamlRoot is not null)
             XamlRoot.Changed -= OnXamlRootChanged;
         Bookmarks.Detach();
@@ -338,6 +352,7 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
             view.Show(i);
             _realized[i] = view;
             PlaceView(view);
+            view.SetHighlights(HighlightsOn(i));
         }
 
         UpdateCurrentPage();
@@ -395,6 +410,9 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
         if (!e.IsIntermediate)
             _pendingOffsetY = null;
         UpdateVisiblePages();
+        // Scrolling under a mouse that holds a selection drags the selection along.
+        if (_drag is { Moved: true } drag)
+            UpdateDrag(ViewToDocument(drag.ViewPoint));
     }
 
     private void OnScrollerSizeChanged(object sender, SizeChangedEventArgs e)
@@ -472,7 +490,15 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
     private bool HandleNavigationKey(VirtualKey key, bool shift)
     {
         if (key == VirtualKey.Escape)
+        {
+            // The first Escape drops the selection, the next one closes the book.
+            if (_selection is not null)
+            {
+                ClearSelection();
+                return true;
+            }
             return App.MainWindow.GoBack();
+        }
         if (!_layoutReady)
             return false;
 
@@ -668,6 +694,440 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
         KeyboardAccelerators.Add(accelerator);
     }
 
+    // ---------- Selecting and copying text ----------
+
+    // Scans and PDFs carry their text as a hidden layer of words with positions (OCR or the PDF's own
+    // text). Dragging the mouse selects whole words over it, across pages, and Ctrl+C copies them.
+    private const double DragThreshold = 4;
+    private const double AutoScrollEdge = 28;
+    private const int MaxCachedTexts = 40;
+    private const string NoTextHint = "На этой странице нет текстового слоя — это просто картинка, выделить на ней текст нельзя.";
+
+    private readonly Dictionary<int, PageText> _texts = [];
+    private readonly Dictionary<int, Task<PageText>> _textLoads = [];
+    private TextSelection? _selection;
+    private DragState? _drag;
+    private Point? _hoverPoint;
+    private DispatcherQueueTimer? _autoScrollTimer;
+    private DispatcherQueueTimer? _hintTimer;
+
+    /// <summary>A left-button press on the pages, before and while it turns into a drag.</summary>
+    private sealed class DragState(uint pointerId, Point start, bool extend)
+    {
+        public uint PointerId { get; } = pointerId;
+
+        /// <summary>Where the button went down, in canvas coordinates.</summary>
+        public Point Start { get; } = start;
+
+        /// <summary>Shift+click: the press moves the end of the existing selection.</summary>
+        public bool Extend { get; } = extend;
+
+        /// <summary>Where the mouse is now, relative to the scroller (stays valid while the pages scroll).</summary>
+        public Point ViewPoint { get; set; }
+
+        public bool Moved { get; set; }
+
+        public bool Anchored { get; set; }
+
+        public bool Hinted { get; set; }
+    }
+
+    private void AddTextShortcut(VirtualKey key, Action action)
+    {
+        var accelerator = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Control };
+        accelerator.Invoked += (_, args) =>
+        {
+            // Copying in the page number box is the box's own business.
+            if (!_layoutReady || FocusManager.GetFocusedElement(XamlRoot) is TextBox)
+                return;
+            action();
+            args.Handled = true;
+        };
+        KeyboardAccelerators.Add(accelerator);
+    }
+
+    private PageText? LoadedText(int page) => _texts.GetValueOrDefault(page);
+
+    /// <summary>The words of a page, read once and kept for the pages around the reading position.</summary>
+    private Task<PageText> TextOf(int page)
+    {
+        if (_texts.TryGetValue(page, out var text))
+            return Task.FromResult(text);
+        if (_document is null || page < 0 || page >= PageCount)
+            return Task.FromResult(PageText.Empty);
+        if (!_textLoads.TryGetValue(page, out var load))
+        {
+            load = LoadTextAsync(_document, page);
+            if (!load.IsCompleted)
+                _textLoads[page] = load;
+        }
+        return load;
+    }
+
+    private async Task<PageText> LoadTextAsync(IBookDocument document, int page)
+    {
+        PageText text;
+        try
+        {
+            text = await document.GetPageTextAsync(page, _lifetime.Token);
+        }
+        catch (Exception) when (_lifetime.IsCancellationRequested)
+        {
+            return PageText.Empty; // the book is being closed
+        }
+        catch (Exception)
+        {
+            text = PageText.Empty; // a page whose text layer cannot be read has no text to select
+        }
+
+        _textLoads.Remove(page);
+        if (_lifetime.IsCancellationRequested)
+            return text;
+        _texts[page] = text;
+        TrimTexts();
+
+        if (_realized.TryGetValue(page, out var view))
+            view.SetHighlights(HighlightsOn(page));
+        if (_drag is { Moved: true } drag)
+            UpdateDrag(ViewToDocument(drag.ViewPoint));
+        else
+            UpdateCursor();
+        return text;
+    }
+
+    private void TrimTexts()
+    {
+        if (_texts.Count <= MaxCachedTexts)
+            return;
+        var far = _texts.Keys
+            .Where(p => !_realized.ContainsKey(p) && !InSelection(p))
+            .OrderByDescending(p => Math.Abs(p - _currentPage))
+            .Take(_texts.Count - MaxCachedTexts / 2)
+            .ToList();
+        foreach (int page in far)
+            _texts.Remove(page);
+    }
+
+    private bool InSelection(int page) => _selection is { } s && page >= s.Start.Page && page <= s.End.Page;
+
+    /// <summary>A canvas point as a page and a position on it in page fractions (may lie outside 0..1).</summary>
+    private (int Page, double X, double Y) HitTest(Point point)
+    {
+        int page = PageAt(point.Y);
+        return (page, (point.X - PageLeft(page)) / _widths[page], (point.Y - _tops[page]) / _heights[page]);
+    }
+
+    private Point ViewToDocument(Point viewPoint) => Scroller.TransformToVisual(PageCanvas).TransformPoint(viewPoint);
+
+    private IReadOnlyList<(double Left, double Top, double Right, double Bottom)> HighlightsOn(int page)
+    {
+        if (!InSelection(page))
+            return [];
+        if (LoadedText(page) is not { } text)
+        {
+            _ = TextOf(page); // highlighted once it arrives
+            return [];
+        }
+        return _selection!.Highlights(page, text);
+    }
+
+    private void RefreshHighlights()
+    {
+        foreach (var view in _realized.Values)
+            view.SetHighlights(HighlightsOn(view.Index));
+    }
+
+    private void ClearSelection()
+    {
+        if (_selection is null)
+            return;
+        _selection = null;
+        RefreshHighlights();
+    }
+
+    private void OnCanvasPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        // Touch and pen scroll the pages; selecting is for the mouse.
+        if (!_layoutReady || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
+            return;
+        var point = e.GetCurrentPoint(PageCanvas);
+        if (!point.Properties.IsLeftButtonPressed)
+            return;
+
+        EndDrag();
+        bool extend = _selection is not null && (e.KeyModifiers & VirtualKeyModifiers.Shift) != 0;
+        _drag = new DragState(e.Pointer.PointerId, point.Position, extend) { ViewPoint = e.GetCurrentPoint(Scroller).Position };
+        PageCanvas.CapturePointer(e.Pointer);
+        _ = TextOf(HitTest(point.Position).Page);
+
+        if (extend)
+        {
+            _drag.Moved = true;
+            _drag.Anchored = true;
+            UpdateDrag(point.Position);
+        }
+    }
+
+    private void OnCanvasPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_layoutReady)
+            return;
+        var position = e.GetCurrentPoint(PageCanvas).Position;
+
+        if (_drag is { } drag && drag.PointerId == e.Pointer.PointerId)
+        {
+            drag.ViewPoint = e.GetCurrentPoint(Scroller).Position;
+            if (!drag.Moved)
+            {
+                if (Math.Abs(position.X - drag.Start.X) < DragThreshold && Math.Abs(position.Y - drag.Start.Y) < DragThreshold)
+                    return;
+                drag.Moved = true;
+                ClearSelection(); // a new drag starts a new selection
+            }
+            UpdateDrag(position);
+            UpdateAutoScroll();
+            return;
+        }
+
+        _hoverPoint = position;
+        UpdateCursor();
+    }
+
+    private void OnCanvasPointerExited(object sender, PointerRoutedEventArgs e) => _hoverPoint = null;
+
+    private void UpdateCursor()
+    {
+        if (_hoverPoint is not { } position || _drag is not null)
+            return;
+        var hit = HitTest(position);
+        if (LoadedText(hit.Page) is { } text)
+            PageCanvas.SetTextCursor(text.IsOnWord(hit.X, hit.Y));
+        else
+        {
+            PageCanvas.SetTextCursor(false);
+            _ = TextOf(hit.Page); // the cursor is updated when the words arrive
+        }
+    }
+
+    private void OnCanvasPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_drag is not { } drag || drag.PointerId != e.Pointer.PointerId)
+            return;
+        EndDrag();
+        if (!drag.Moved)
+            ClearSelection(); // a click without a drag puts the selection away
+    }
+
+    private void OnCanvasPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_drag is { } drag && drag.PointerId == e.Pointer.PointerId)
+            EndDrag();
+    }
+
+    private void EndDrag()
+    {
+        _autoScrollTimer?.Stop();
+        if (_drag is null)
+            return;
+        _drag = null;
+        PageCanvas.ReleasePointerCaptures();
+    }
+
+    /// <summary>Moves the end of the selection to the word at a canvas point.</summary>
+    private void UpdateDrag(Point position)
+    {
+        if (_drag is not { } drag || !_layoutReady)
+            return;
+
+        bool changed = false;
+        if (!drag.Anchored)
+        {
+            var start = HitTest(drag.Start);
+            if (LoadedText(start.Page) is not { } startText)
+                return; // still reading the page; called again when its words arrive
+            if (startText.IsEmpty)
+            {
+                if (!drag.Hinted)
+                    ShowHint(NoTextHint);
+                drag.Hinted = true;
+                return;
+            }
+            _selection = new TextSelection(new TextPosition(start.Page, startText.WordAt(start.X, start.Y)));
+            drag.Anchored = true;
+            changed = true;
+        }
+
+        var hit = HitTest(position);
+        if (LoadedText(hit.Page) is { } text)
+        {
+            PageCanvas.SetTextCursor(true);
+            // A page without text in the middle keeps the selection where it was.
+            if (!text.IsEmpty && _selection is not null)
+            {
+                var focus = new TextPosition(hit.Page, text.WordAt(hit.X, hit.Y));
+                changed |= focus != _selection.Focus;
+                _selection.Focus = focus;
+            }
+        }
+        else
+        {
+            _ = TextOf(hit.Page);
+        }
+        if (changed)
+            RefreshHighlights();
+    }
+
+    // Holding the mouse near or past the top or bottom edge scrolls on, faster the further out it is.
+    private void UpdateAutoScroll()
+    {
+        if (_drag is { Moved: true } && AutoScrollStep() is not (0, 0))
+        {
+            if (_autoScrollTimer is null)
+            {
+                _autoScrollTimer = DispatcherQueue.CreateTimer();
+                _autoScrollTimer.Interval = TimeSpan.FromMilliseconds(16);
+                _autoScrollTimer.Tick += OnAutoScrollTick;
+            }
+            if (!_autoScrollTimer.IsRunning)
+                _autoScrollTimer.Start();
+        }
+        else
+        {
+            _autoScrollTimer?.Stop();
+        }
+    }
+
+    private (double X, double Y) AutoScrollStep()
+    {
+        if (_drag is not { } drag)
+            return (0, 0);
+        double y = Step(drag.ViewPoint.Y, ViewportHeight);
+        double x = Scroller.ScrollableWidth > 0 ? Step(drag.ViewPoint.X, ViewportWidth) : 0;
+        return (x, y);
+
+        static double Step(double at, double size)
+        {
+            double depth = at < AutoScrollEdge ? AutoScrollEdge - at : at > size - AutoScrollEdge ? at - (size - AutoScrollEdge) : 0;
+            if (depth <= 0)
+                return 0;
+            // Gentle inside the window, quick once the mouse is out of it.
+            double speed = depth <= AutoScrollEdge ? 1 + depth * 0.2 : 7 + (depth - AutoScrollEdge) * 0.5;
+            return Math.Min(speed, 60) * (at < AutoScrollEdge ? -1 : 1);
+        }
+    }
+
+    private void OnAutoScrollTick(DispatcherQueueTimer timer, object args)
+    {
+        var (dx, dy) = AutoScrollStep();
+        if (_drag is not { Moved: true } || (dx == 0 && dy == 0))
+        {
+            timer.Stop();
+            return;
+        }
+        ScrollTo(dx != 0 ? Scroller.HorizontalOffset + dx : null, OffsetY + dy);
+        UpdateVisiblePages();
+    }
+
+    private async void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        // A double click selects the word under the mouse.
+        if (!_layoutReady || e.PointerDeviceType != PointerDeviceType.Mouse)
+            return;
+        EndDrag(); // the second click's release must not clear the word again
+        var hit = HitTest(e.GetPosition(PageCanvas));
+        var text = await TextOf(hit.Page);
+        if (!_layoutReady || !text.IsOnWord(hit.X, hit.Y))
+            return;
+        int word = text.NearestWord(hit.X, hit.Y);
+        _selection = new TextSelection(new TextPosition(hit.Page, word));
+        RefreshHighlights();
+    }
+
+    private async void SelectPage(int page)
+    {
+        if (!_layoutReady || page < 0)
+            return;
+        var text = await TextOf(page);
+        if (!_layoutReady)
+            return;
+        if (text.IsEmpty)
+        {
+            ShowHint(NoTextHint);
+            return;
+        }
+        _selection = new TextSelection(new TextPosition(page, 0)) { Focus = new TextPosition(page, text.Words.Count - 1) };
+        RefreshHighlights();
+    }
+
+    private async void CopySelection()
+    {
+        if (_selection is not { } selection)
+            return;
+        var texts = new Dictionary<int, PageText>();
+        for (int page = selection.Start.Page; page <= selection.End.Page; page++)
+            texts[page] = await TextOf(page);
+        string text = selection.Text(page => texts.GetValueOrDefault(page) ?? PageText.Empty);
+        if (text.Length == 0)
+            return;
+
+        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+        package.SetText(text);
+        try
+        {
+            Clipboard.SetContent(package);
+            Clipboard.Flush(); // keep the text after the app is closed
+        }
+        catch (Exception)
+        {
+            // Another app may hold the clipboard for a moment; nothing to do but try again later.
+        }
+    }
+
+    private void OnScrollerContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (!_layoutReady || _drag is { Moved: true })
+            return;
+        if (!args.TryGetPosition(Scroller, out var point))
+            point = new Point(ViewportWidth / 2, ViewportHeight / 2); // from the keyboard
+        else if (point.X > ViewportWidth || point.Y > ViewportHeight)
+            return; // on a scroll bar
+        int page = HitTest(ViewToDocument(point)).Page;
+
+        var copy = new MenuFlyoutItem
+        {
+            Text = "Копировать",
+            Icon = new FontIcon { Glyph = "" },
+            KeyboardAcceleratorTextOverride = "Ctrl+C",
+            IsEnabled = _selection is not null,
+        };
+        copy.Click += (_, _) => CopySelection();
+        var selectPage = new MenuFlyoutItem
+        {
+            Text = "Выделить всю страницу",
+            Icon = new FontIcon { Glyph = "" },
+        };
+        selectPage.Click += (_, _) => SelectPage(page);
+
+        var menu = new MenuFlyout { Items = { copy, selectPage } };
+        menu.ShowAt(Scroller, new FlyoutShowOptions { Position = point });
+        args.Handled = true;
+    }
+
+    private void ShowHint(string text)
+    {
+        HintText.Text = text;
+        HintBar.Visibility = Visibility.Visible;
+        if (_hintTimer is null)
+        {
+            _hintTimer = DispatcherQueue.CreateTimer();
+            _hintTimer.Interval = TimeSpan.FromSeconds(4);
+            _hintTimer.IsRepeating = false;
+            _hintTimer.Tick += (_, _) => HintBar.Visibility = Visibility.Collapsed;
+        }
+        _hintTimer.Stop();
+        _hintTimer.Start();
+    }
+
     // ---------- Rendering ----------
 
     private void SignalRender()
@@ -751,6 +1211,14 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
         private static readonly Brush PaperBrush = new SolidColorBrush(Colors.White);
         private static readonly Brush EdgeBrush = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0));
         private static readonly Brush NumberBrush = new SolidColorBrush(Color.FromArgb(0x59, 0, 0, 0));
+        private static readonly Brush SelectionBrush = new SolidColorBrush(SelectionColor());
+
+        // Highlights are drawn on a fixed-size sheet stretched over the page, so page fractions map
+        // straight onto it and zooming needs no redraw.
+        private const double SheetSize = 1000;
+        private const double PadX = 0.002, PadY = 0.002;
+        private readonly Canvas _sheet = new() { Width = SheetSize, Height = SheetSize };
+        private readonly List<Rectangle> _marks = [];
 
         private readonly Image _image = new() { Stretch = Stretch.Fill };
         private readonly TextBlock _number = new()
@@ -769,8 +1237,52 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
                 Background = PaperBrush,
                 BorderBrush = EdgeBrush,
                 BorderThickness = new Thickness(1),
-                Children = { _number, _image },
+                Children =
+                {
+                    _number,
+                    _image,
+                    new Viewbox { Stretch = Stretch.Fill, IsHitTestVisible = false, Child = _sheet },
+                },
             };
+        }
+
+        private static Color SelectionColor()
+        {
+            var accent = Application.Current.Resources.TryGetValue("SystemAccentColor", out var value) && value is Color color
+                ? color
+                : Color.FromArgb(0xFF, 0x00, 0x78, 0xD4);
+            return Color.FromArgb(0x55, accent.R, accent.G, accent.B);
+        }
+
+        /// <summary>Shows selection bands, given as page fractions; an empty list hides them.</summary>
+        public void SetHighlights(IReadOnlyList<(double Left, double Top, double Right, double Bottom)> bands)
+        {
+            double previousBottom = double.MinValue;
+            for (int i = 0; i < bands.Count; i++)
+            {
+                if (i == _marks.Count)
+                {
+                    var mark = new Rectangle { Fill = SelectionBrush };
+                    _marks.Add(mark);
+                    _sheet.Children.Add(mark);
+                }
+                var (left, top, right, bottom) = bands[i];
+                left -= PadX;
+                right += PadX;
+                bottom += PadY;
+                // Bands of neighbouring lines meet rather than overlap: no darker stripes between them.
+                top = Math.Max(top - PadY, Math.Min(previousBottom, top));
+                previousBottom = bottom;
+
+                var rect = _marks[i];
+                Canvas.SetLeft(rect, left * SheetSize);
+                Canvas.SetTop(rect, top * SheetSize);
+                rect.Width = Math.Max(0, right - left) * SheetSize;
+                rect.Height = Math.Max(0, bottom - top) * SheetSize;
+                rect.Visibility = Visibility.Visible;
+            }
+            for (int i = bands.Count; i < _marks.Count; i++)
+                _marks[i].Visibility = Visibility.Collapsed;
         }
 
         public Grid Root { get; }
@@ -814,6 +1326,7 @@ public sealed partial class ReaderPage : Page, IBookmarkNavigator
             _image.Source = null;
             pool.Return(_bitmap);
             _bitmap = null;
+            SetHighlights([]);
             Root.Visibility = Visibility.Collapsed;
         }
     }

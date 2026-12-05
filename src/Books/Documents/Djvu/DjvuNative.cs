@@ -128,6 +128,31 @@ internal static unsafe partial class DjvuNative
     [LibraryImport(Lib)]
     public static partial void ddjvu_format_release(nint format);
 
+    // Hidden text (miniexp S-expressions)
+    public const nint MiniexpNil = 0;
+    public const nint MiniexpDummy = 2;
+
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint ddjvu_document_get_pagetext(nint document, int pageno, string maxdetail);
+
+    [LibraryImport(Lib)]
+    public static partial void ddjvu_miniexp_release(nint document, nint expr);
+
+    [LibraryImport(Lib)]
+    public static partial nint miniexp_pname(nint p, int width);
+
+    [LibraryImport(Lib)]
+    public static partial nint miniexp_to_str(nint p);
+
+    [LibraryImport(Lib)]
+    public static partial nint minivar_alloc();
+
+    [LibraryImport(Lib)]
+    public static partial void minivar_free(nint v);
+
+    [LibraryImport(Lib)]
+    public static partial nint* minivar_pointer(nint v);
+
     // Macros in ddjvuapi.h
     public static void ddjvu_document_release(nint document) => ddjvu_job_release(ddjvu_document_job(document));
 

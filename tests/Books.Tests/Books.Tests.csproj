@@ -14,6 +14,9 @@
     <Compile Include="..\..\src\Books\Documents\RussianHyphenator.cs" Link="App\RussianHyphenator.cs" />
     <Compile Include="..\..\src\Books\Documents\Fb2\*.cs" Link="App\Fb2\%(Filename).cs" />
     <Compile Include="..\..\src\Books\Documents\Pdf\PdfMetadata.cs" Link="App\Pdf\PdfMetadata.cs" />
+    <Compile Include="..\..\src\Books\Documents\PageText.cs" Link="App\PageText.cs" />
+    <Compile Include="..\..\src\Books\Documents\TextSelection.cs" Link="App\TextSelection.cs" />
+    <Compile Include="..\..\src\Books\Documents\Djvu\DjvuTextLayer.cs" Link="App\Djvu\DjvuTextLayer.cs" />
   </ItemGroup>
 
   <ItemGroup>

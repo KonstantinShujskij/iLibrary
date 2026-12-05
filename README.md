@@ -30,6 +30,12 @@ The interface is currently in Russian.
   the pin moves it to the current position, the cross deletes it. DjVu/PDF bookmarks remember a page,
   FB2 bookmarks a place in the text ("23% · Chapter 3"). After a jump, the "↶" button takes you back
   to where you were reading before the first jump.
+- **Selecting and copying text.** In DjVu and PDF, drag over the page to select words of the hidden
+  text layer (the OCR text of a scan, or the PDF's own text), also across pages: holding the mouse at
+  the window edge scrolls on. Double-click selects a word; Ctrl+C or right-click → "Copy" copies.
+  Copied text reads on: words broken at a line end are joined, paragraphs stay apart, running headers
+  of the pages in between are left out. A scan without a text layer has nothing to select. In FB2,
+  select as in a browser and copy with Ctrl+C or the right-click menu.
 - **Reading position** is remembered for every book, also when the window moves between monitors.
 
 Data lives in `%LOCALAPPDATA%\Books`: `library.json`, `settings.json`, `Books\`, `Covers\` and
@@ -54,7 +60,7 @@ FB2 is shown through Microsoft Edge WebView2, which comes with Windows 11 and up
    dotnet run --project src\Books\Books.csproj -p:Platform=x64
    ```
 
-3. Run the tests (FB2 parsing, PDF metadata, hyphenation):
+3. Run the tests (FB2 parsing, PDF metadata, hyphenation, text layer and selection):
 
    ```powershell
    dotnet test tests\Books.Tests

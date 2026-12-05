@@ -133,6 +133,7 @@
             BorderThickness="0,1,0,0">
             <ScrollViewer
                 x:Name="Scroller"
+                ContextRequested="OnScrollerContextRequested"
                 HorizontalScrollBarVisibility="Auto"
                 HorizontalScrollMode="Auto"
                 IsTabStop="True"
@@ -143,11 +144,45 @@
                 VerticalScrollMode="Enabled"
                 ViewChanged="OnScrollerViewChanged"
                 ZoomMode="Disabled">
-                <Canvas
+                <views:TextCanvas
                     x:Name="PageCanvas"
                     Background="Transparent"
+                    DoubleTapped="OnCanvasDoubleTapped"
+                    PointerCaptureLost="OnCanvasPointerCaptureLost"
+                    PointerExited="OnCanvasPointerExited"
+                    PointerMoved="OnCanvasPointerMoved"
+                    PointerPressed="OnCanvasPointerPressed"
+                    PointerReleased="OnCanvasPointerReleased"
                     PointerWheelChanged="OnCanvasPointerWheelChanged" />
             </ScrollViewer>
+
+            <!-- Short notes about selecting text, e.g. on a scan without a text layer -->
+            <Border
+                x:Name="HintBar"
+                Margin="24"
+                Padding="14,10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                AutomationProperties.LiveSetting="Polite"
+                Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="16"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        Glyph="&#xE946;" />
+                    <TextBlock
+                        x:Name="HintText"
+                        MaxWidth="460"
+                        VerticalAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
 
             <StackPanel
                 x:Name="LoadingPanel"

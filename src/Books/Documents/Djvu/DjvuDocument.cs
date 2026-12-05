@@ -147,6 +147,48 @@ public sealed unsafe class DjvuDocument : IBookDocument
         }
     }
 
+    public Task<PageText> GetPageTextAsync(int pageIndex, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ReadPageText(pageIndex), cancellationToken);
+
+    private PageText ReadPageText(int pageIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(pageIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(pageIndex, PageCount);
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            nint text;
+            while ((text = ddjvu_document_get_pagetext(_document, pageIndex, "word")) == MiniexpDummy)
+                WaitForMessage();
+            if (text == MiniexpNil)
+                return PageText.Empty; // a scan without recognized text
+
+            try
+            {
+                // Printed form of the expression; held in a GC root while we copy it out.
+                nint root = minivar_alloc();
+                try
+                {
+                    nint printed = miniexp_pname(text, 0);
+                    *minivar_pointer(root) = printed;
+                    string? sexp = Marshal.PtrToStringUTF8(miniexp_to_str(printed));
+                    var size = _pageSizes[pageIndex];
+                    return sexp is null ? PageText.Empty : DjvuTextLayer.Parse(sexp, size.Width, size.Height);
+                }
+                finally
+                {
+                    minivar_free(root);
+                }
+            }
+            finally
+            {
+                ddjvu_miniexp_release(_document, text);
+            }
+        }
+    }
+
     private int WaitForJob(nint job)
     {
         int status;
